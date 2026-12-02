@@ -8098,6 +8098,24 @@ function rmKmTokens(text) {
   });
   return out;
 }
+/* Distances in meters ("850 m" — Google Maps uses meters below 1 km),
+   returned in km. Only whole numbers 100–999 count, so travel times like
+   "1h 22m" or "45m" are never taken as a distance, and "min" never matches. */
+function rmMeterTokens(text) {
+  const out = [];
+  String(text || '').split(/\r?\n/).forEach(line => {
+    const re = /(\d{2,4}(?:[.,]\d+)?)\s*m\b/gi;
+    let m;
+    while ((m = re.exec(line))) {
+      if (/[.,]/.test(m[1])) continue;
+      const before = line.slice(0, m.index);
+      if (/[\d.,]$/.test(before) || /\d\s*h(r|rs)?\s*$/i.test(before)) continue;
+      const v = parseInt(m[1], 10);
+      if (v >= 100 && v <= 999) out.push(Math.round(v) / 1000);
+    }
+  });
+  return out;
+}
 /* Merges the two reads. The decimal point of small text is often lost
    ("7.5 km" read as "75 km"), so a whole number from the right-column read
    that is about 10× the other routes is taken as the same value with its
@@ -8119,7 +8137,14 @@ function rmMergeKmReads(rightText, fullText) {
     else if (t.v >= lo && t.v <= hi) add(t.v);
   });
   if (!vals.length) full.filter(t => !t.dec).forEach(t => add(t.v));
-  if (!vals.length) rmExtractKms(fullText).forEach(add);   // last resort: meters ("800 m")
+  // Meter distances ("850 m"): if the screenshot has only meters, they are
+  // the answer; next to km routes, they're kept when they fit beside them.
+  const meters = rmMeterTokens(rightText).concat(rmMeterTokens(fullText));
+  if (!vals.length) meters.forEach(add);
+  else {
+    const lo = Math.min(...vals) * 0.5;
+    meters.forEach(v => { if (v >= lo) add(v); });
+  }
   return vals.sort((a, b) => a - b);
 }
 
@@ -9226,8 +9251,9 @@ async function rmSetGasShot(blob) {
     kmEl.value = String(shortest);
     rmGasKmAuto = true;
     rmGasUpdateAmount();
-    const chips = kms.map(k => `<button type="button" class="rm-km-chip${k === shortest ? ' active' : ''}" data-km="${k}">${k} km</button>`).join('');
-    rmSetGasStatus(`✓ Nabasa: ${chips}<br>Ginamit ang pinakamaikli, <strong>${shortest} km</strong>. Pakisilip sa screenshot — kung mali, i-tap ang tamang KM o i-type ito.`, 'ok');
+    const distText = k => (k < 1 ? `${Math.round(k * 1000)} m (${k} km)` : `${k} km`);
+    const chips = kms.map(k => `<button type="button" class="rm-km-chip${k === shortest ? ' active' : ''}" data-km="${k}">${distText(k)}</button>`).join('');
+    rmSetGasStatus(`✓ Nabasa: ${chips}<br>Ginamit ang pinakamaikli, <strong>${distText(shortest)}</strong>. Pakisilip sa screenshot — kung mali, i-tap ang tamang KM o i-type ito.`, 'ok');
   } catch (err) {
     console.error('OCR failed', err);
     if (job !== rmOcrJob) return;
